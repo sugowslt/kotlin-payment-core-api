@@ -129,6 +129,30 @@ GitHub Actions는 backend build, H2 전체 테스트, MySQL 8.0 service 기반 �
 
 승인 트랜잭션에서 `payment_settlements`에 기대 gross·net 금액을 보존하고, `SETTLEMENT_REQUESTED`를 아웃박스에 기록합니다. 기본 실행은 기존 로컬 발행기를 사용합니다. `approval-settlement` 프로필에서는 `KAFKA_BOOTSTRAP_SERVERS`에 지정한 Kafka의 `payment-approval-settlement.v1` 토픽으로 발행합니다. 브로커 응답을 받은 뒤 아웃박스 상태를 `PUBLISHED`로 변경합니다. [승인 정산 스냅샷 ADR](docs/adr/2026-07-26-settlement-ledger-approval-event.md)
 
+```mermaid
+sequenceDiagram
+    actor Client as 결제 요청자
+    participant API as 결제 API
+    participant DB as 결제 DB
+    participant Worker as 아웃박스 Worker
+    participant Kafka as Kafka
+
+    Client->>API: 결제 승인 요청
+    API->>DB: 승인 상태·기대 원장·아웃박스를 한 트랜잭션에 저장
+    DB-->>API: 커밋 완료
+    API-->>Client: 승인 응답
+
+    Note over Worker,Kafka: approval-settlement 프로필의 비동기 발행
+    Worker->>DB: 발행 대기 이벤트 조회
+    Worker->>Kafka: SETTLEMENT_REQUESTED 발행
+    alt 브로커가 발행을 확인
+        Kafka-->>Worker: 발행 확인
+        Worker->>DB: PUBLISHED 기록
+    else 발행 실패 또는 확인 시간 초과
+        Worker->>DB: 재시도 예약 또는 FAILED 기록
+    end
+```
+
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = 'approval-settlement'
 $env:KAFKA_BOOTSTRAP_SERVERS = '127.0.0.1:9092'
