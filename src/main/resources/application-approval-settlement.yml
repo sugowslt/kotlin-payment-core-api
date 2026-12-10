@@ -1,0 +1,23 @@
+spring:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+        max.block.ms: 2000
+        request.timeout.ms: 3000
+        delivery.timeout.ms: 5000
+
+server:
+  address: 127.0.0.1
+
+payment:
+  settlement:
+    ledger-zone: Asia/Seoul
+  outbox:
+    worker:
+      enabled: ${PAYMENT_OUTBOX_WORKER_ENABLED:true}
+      fixed-delay-ms: ${PAYMENT_OUTBOX_WORKER_FIXED_DELAY_MS:1000}

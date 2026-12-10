@@ -125,7 +125,20 @@ GitHub Actions는 backend build, H2 전체 테스트, MySQL 8.0 service 기반 �
 
 승인 멱등성의 최종 기준은 `payments.approval_idempotency_key`와 승인 행 잠금입니다. `PAYMENT_IDEMPOTENCY_REDIS_ENABLED=true`인 환경에서는 Redis `SET NX EX`를 보조 게이트로 사용해 같은 결제·승인 키의 동시 진입을 빠르게 거절합니다. Redis 연결이 일시적으로 unavailable이면 TTL과 DB 멱등성으로 처리할 수 있도록 DB 경로로 fallback합니다. 관련 설계는 [Redis 승인 멱등성 ADR](docs/adr/2026-07-26-redis-approval-idempotency.md)에 정리했습니다.
 
-승인 성공 트랜잭션에서는 `payment_settlements`에 계산 결과를 보존하고, 기존 승인 이벤트와 함께 `SETTLEMENT_REQUESTED` 아웃박스 이벤트를 기록합니다. 현재 publisher는 로컬 구현이며 실제 Redis·Kafka·외부 Toss API 연결은 검증 범위에 포함하지 않았습니다. [정산 원장·승인 이벤트 ADR](docs/adr/2026-07-26-settlement-ledger-approval-event.md)에서 경계를 설명합니다.
+### 승인 정산 연동
+
+승인 트랜잭션에서 `payment_settlements`에 기대 gross·net 금액을 보존하고, `SETTLEMENT_REQUESTED`를 아웃박스에 기록합니다. 기본 실행은 기존 로컬 발행기를 사용합니다. `approval-settlement` 프로필에서는 `KAFKA_BOOTSTRAP_SERVERS`에 지정한 Kafka의 `payment-approval-settlement.v1` 토픽으로 발행합니다. 브로커 응답을 받은 뒤 아웃박스 상태를 `PUBLISHED`로 변경합니다. [승인 정산 스냅샷 ADR](docs/adr/2026-07-26-settlement-ledger-approval-event.md)
+
+```powershell
+$env:SPRING_PROFILES_ACTIVE = 'approval-settlement'
+$env:KAFKA_BOOTSTRAP_SERVERS = '127.0.0.1:9092'
+$env:PAYMENT_GATEWAY_PROVIDER = 'local'
+.\gradlew.bat bootRun
+```
+
+운영 API에는 `X-Webhook-Replay-Token`을 전달합니다. `GET /api/v1/internal/approval-settlements?date=YYYY-MM-DD`는 한국 시간 기준 기대 원장을 조회합니다. `POST /api/v1/internal/approval-settlements/{paymentId}/replay`는 지정한 결제의 승인 정산 이벤트를 다시 발행합니다. 실제 반영 결과는 [정산 서비스](https://github.com/sugowslt/kotlin-order-settlement-async)에서 조회합니다.
+
+2026-12-10에는 H2에서 전체 테스트 78개를 통과했습니다. MySQL 8.0.44에서도 같은 결제를 서로 다른 키로 동시 승인했을 때 응답이 200·409이고, 기대 원장과 각 승인 이벤트가 한 건씩 남는 것을 확인했습니다.
 
 ## clone만 해도 바로 보기
 

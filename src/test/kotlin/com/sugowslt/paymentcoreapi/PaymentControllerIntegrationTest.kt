@@ -7,6 +7,7 @@ import com.sugowslt.paymentcoreapi.repository.PaymentOutboxEventRepository
 import com.sugowslt.paymentcoreapi.repository.PaymentSettlementRepository
 import com.sugowslt.paymentcoreapi.repository.PaymentWebhookEventRepository
 import com.sugowslt.paymentcoreapi.entity.OutboxStatus
+import com.sugowslt.paymentcoreapi.entity.PaymentStatus
 import org.hamcrest.Matchers
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -713,6 +714,21 @@ class PaymentControllerIntegrationTest(
         } finally {
             executor.shutdownNow()
         }
+
+        val paymentId = createdId.toLong()
+        assertEquals(PaymentStatus.APPROVED, paymentRepository.findById(paymentId).orElseThrow().status)
+
+        val settlement = checkNotNull(paymentSettlementRepository.findByPaymentId(paymentId)) {
+            "settlement snapshot was not created for payment $paymentId"
+        }
+        assertEquals("13000.00", settlement.grossAmount.toPlainString())
+        assertEquals("12610.00", settlement.settlementAmount.toPlainString())
+
+        val approvalEventTypes = paymentOutboxEventRepository.findAll()
+            .filter { it.aggregateId == paymentId && it.eventType != "PAYMENT_CREATED" }
+            .map { it.eventType }
+            .sorted()
+        assertEquals(listOf("PAYMENT_APPROVED", "SETTLEMENT_REQUESTED"), approvalEventTypes)
     }
 
     @Test

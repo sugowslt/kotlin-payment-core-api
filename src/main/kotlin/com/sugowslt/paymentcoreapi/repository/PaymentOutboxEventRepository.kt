@@ -15,6 +15,12 @@ interface PaymentOutboxEventRepository : JpaRepository<PaymentOutboxEvent, Long>
     fun countByStatusAndRetryCountGreaterThan(status: OutboxStatus, retryCount: Int): Long
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    fun findFirstByAggregateIdAndEventTypeOrderByIdAsc(
+        aggregateId: Long,
+        eventType: String,
+    ): PaymentOutboxEvent?
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     fun findTop50ByStatusAndNextAttemptAtLessThanEqualOrderByCreatedAtAsc(
         status: OutboxStatus,
         now: LocalDateTime,

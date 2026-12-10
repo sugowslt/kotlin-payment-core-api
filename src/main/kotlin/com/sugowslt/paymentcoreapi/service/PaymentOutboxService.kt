@@ -50,7 +50,7 @@ class PaymentOutboxService @Autowired constructor(
 
         if (settlement != null) {
             paymentOutboxEventRepository.save(
-                createEvent(payment, "SETTLEMENT_REQUESTED", settlement),
+                createEvent(payment, SETTLEMENT_REQUESTED, settlement),
             )
         }
     }
@@ -71,27 +71,44 @@ class PaymentOutboxService @Autowired constructor(
         val now = LocalDateTime.now()
         paymentOutboxEventRepository
             .findTop50ByStatusAndNextAttemptAtLessThanEqualOrderByCreatedAtAsc(OutboxStatus.PENDING, now)
-            .forEach { event ->
-                try {
-                    paymentOutboxPublisher.publish(event)
-                    event.status = OutboxStatus.PUBLISHED
-                    event.publishedAt = now
-                    event.lastError = null
-                    event.nextAttemptAt = null
-                } catch (ex: Exception) {
-                    event.retryCount += 1
-                    event.lastError = (ex.message ?: ex.javaClass.simpleName).take(500)
-
-                    if (event.retryCount >= outboxOperationsProperties.maxRetries.coerceAtLeast(1)) {
-                        event.status = OutboxStatus.FAILED
-                        event.nextAttemptAt = null
-                    } else {
-                        event.nextAttemptAt = now.plusSeconds(outboxOperationsProperties.retryDelaySeconds.coerceAtLeast(0))
-                    }
-                }
-            }
+            .forEach(::attemptPublish)
 
         return metrics()
+    }
+
+    @Transactional
+    fun replaySettlement(paymentId: Long): PaymentOutboxRetryResponse? {
+        val event = paymentOutboxEventRepository
+            .findFirstByAggregateIdAndEventTypeOrderByIdAsc(paymentId, SETTLEMENT_REQUESTED)
+            ?: return null
+
+        event.status = OutboxStatus.PENDING
+        event.publishedAt = null
+        event.retryCount = 0
+        attemptPublish(event)
+        return event.toRetryResponse()
+    }
+
+    private fun attemptPublish(event: PaymentOutboxEvent) {
+        try {
+            paymentOutboxPublisher.publish(event)
+            event.status = OutboxStatus.PUBLISHED
+            event.publishedAt = LocalDateTime.now()
+            event.lastError = null
+            event.nextAttemptAt = null
+        } catch (ex: Exception) {
+            if (ex is InterruptedException) Thread.currentThread().interrupt()
+            event.retryCount += 1
+            event.lastError = (ex.message ?: ex.javaClass.simpleName).take(500)
+
+            if (event.retryCount >= outboxOperationsProperties.maxRetries.coerceAtLeast(1)) {
+                event.status = OutboxStatus.FAILED
+                event.nextAttemptAt = null
+            } else {
+                val delay = outboxOperationsProperties.retryDelaySeconds.coerceAtLeast(0)
+                event.nextAttemptAt = LocalDateTime.now().plusSeconds(delay)
+            }
+        }
     }
 
     @Transactional
@@ -109,13 +126,15 @@ class PaymentOutboxService @Autowired constructor(
         event.lastError = null
         event.nextAttemptAt = LocalDateTime.now()
 
-        return PaymentOutboxRetryResponse(
-            eventId = event.id,
-            status = event.status,
-            retryCount = event.retryCount,
-            nextAttemptAt = event.nextAttemptAt,
-        )
+        return event.toRetryResponse()
     }
+
+    private fun PaymentOutboxEvent.toRetryResponse() = PaymentOutboxRetryResponse(
+        eventId = id,
+        status = status,
+        retryCount = retryCount,
+        nextAttemptAt = nextAttemptAt,
+    )
 
     private fun createEvent(
         payment: Payment,
@@ -145,8 +164,9 @@ class PaymentOutboxService @Autowired constructor(
         ),
     )
 
-    private companion object {
-        val APPROVAL_EVENT_TYPES = setOf("PAYMENT_APPROVED", "PAYMENT_APPROVED_BY_WEBHOOK")
+    companion object {
+        const val SETTLEMENT_REQUESTED = "SETTLEMENT_REQUESTED"
+        private val APPROVAL_EVENT_TYPES = setOf("PAYMENT_APPROVED", "PAYMENT_APPROVED_BY_WEBHOOK")
     }
 }
 
