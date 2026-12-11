@@ -25,6 +25,9 @@ import org.springframework.data.domain.Pageable
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Qualifier
+import java.math.BigDecimal
+import java.time.Clock
 
 @Service
 class PaymentService @Autowired constructor(
@@ -33,6 +36,7 @@ class PaymentService @Autowired constructor(
     private val paymentOutboxService: PaymentOutboxService,
     private val paymentCancellationRepository: PaymentCancellationRepository,
     private val paymentIdempotencyGuard: PaymentIdempotencyGuard,
+    @Qualifier("settlementClock") private val settlementClock: Clock = Clock.systemUTC(),
 ) {
 
     constructor(
@@ -124,7 +128,7 @@ class PaymentService @Autowired constructor(
         cancellationIdempotencyKey: String = "payment-cancel-$paymentId",
         request: CancelPaymentRequest = CancelPaymentRequest(),
     ): CreatePaymentResponse {
-        val payment = paymentRepository.findByIdAndDeletedFalse(paymentId)
+        val payment = paymentRepository.findByIdAndDeletedFalseForUpdate(paymentId)
             ?: throw PaymentNotFoundException("payment not found. id=$paymentId")
 
         val normalizedKey = cancellationIdempotencyKey.trim()
@@ -161,12 +165,16 @@ class PaymentService @Autowired constructor(
         }
 
         val remainingAmount = payment.amount.subtract(payment.canceledAmount)
-        val cancelAmount = request.cancelAmount ?: remainingAmount
-        if (cancelAmount <= java.math.BigDecimal.ZERO || cancelAmount > remainingAmount) {
+        val requestedAmount = request.cancelAmount ?: remainingAmount
+        if (requestedAmount <= BigDecimal.ZERO || requestedAmount > remainingAmount) {
             throw InvalidPaymentCancellationException(
                 "cancel amount must be greater than zero and no greater than remaining amount=$remainingAmount",
             )
         }
+        if (requestedAmount.stripTrailingZeros().scale() > 2) {
+            throw InvalidPaymentCancellationException("cancel amount must have at most two decimal places")
+        }
+        val cancelAmount = requestedAmount.setScale(2)
 
         val gatewayResult = paymentGateway.cancel(
             PaymentGatewayCancellationRequest(
@@ -177,8 +185,9 @@ class PaymentService @Autowired constructor(
                 cancellationIdempotencyKey = normalizedKey,
             ),
         )
+        val canceledAt = settlementClock.instant()
         payment.applyCancellation(cancelAmount, normalizedKey)
-        paymentCancellationRepository.save(
+        val cancellation = paymentCancellationRepository.save(
             PaymentCancellation(
                 paymentId = payment.id,
                 cancellationIdempotencyKey = normalizedKey,
@@ -187,7 +196,7 @@ class PaymentService @Autowired constructor(
                 providerCancellationId = gatewayResult.providerCancellationId,
             ),
         )
-        paymentOutboxService.enqueuePaymentEvent(payment, "PAYMENT_CANCELED")
+        paymentOutboxService.enqueueCancellation(payment, cancellation, canceledAt)
 
         return payment.toResponse()
     }

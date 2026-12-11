@@ -270,7 +270,7 @@ class PaymentServiceTest {
 
     @Test
     fun `cancel payment changes status from approved to canceled`() {
-        every { paymentRepository.findByIdAndDeletedFalse(20L) } returns
+        every { paymentRepository.findByIdAndDeletedFalseForUpdate(20L) } returns
             Payment(
                 id = 20,
                 orderId = 222,
@@ -290,7 +290,7 @@ class PaymentServiceTest {
 
     @Test
     fun `cancel payment returns existing response when canceled with same key`() {
-        every { paymentRepository.findByIdAndDeletedFalse(22L) } returns
+        every { paymentRepository.findByIdAndDeletedFalseForUpdate(22L) } returns
             Payment(
                 id = 22,
                 orderId = 224,
@@ -310,7 +310,7 @@ class PaymentServiceTest {
 
     @Test
     fun `cancel payment rejects a different key after cancellation`() {
-        every { paymentRepository.findByIdAndDeletedFalse(23L) } returns
+        every { paymentRepository.findByIdAndDeletedFalseForUpdate(23L) } returns
             Payment(
                 id = 23,
                 orderId = 225,
@@ -341,7 +341,7 @@ class PaymentServiceTest {
             providerTransactionId = "provider-tx-21",
             createdAt = LocalDateTime.now(),
         )
-        every { paymentRepository.findByIdAndDeletedFalse(21L) } returns payment
+        every { paymentRepository.findByIdAndDeletedFalseForUpdate(21L) } returns payment
         every { paymentGateway.cancel(any()) } throws PaymentGatewayRejectedException("not cancelable")
 
         assertThrows(PaymentGatewayRejectedException::class.java) {
@@ -371,7 +371,7 @@ class PaymentServiceTest {
 
     @Test
     fun `cancel payment throws not found when payment does not exist`() {
-        every { paymentRepository.findByIdAndDeletedFalse(999L) } returns null
+        every { paymentRepository.findByIdAndDeletedFalseForUpdate(999L) } returns null
 
         assertThrows(PaymentNotFoundException::class.java) {
             paymentService.cancelPayment(999L)

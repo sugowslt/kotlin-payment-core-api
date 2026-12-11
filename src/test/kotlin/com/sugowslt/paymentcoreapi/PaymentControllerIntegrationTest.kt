@@ -8,6 +8,7 @@ import com.sugowslt.paymentcoreapi.repository.PaymentSettlementRepository
 import com.sugowslt.paymentcoreapi.repository.PaymentWebhookEventRepository
 import com.sugowslt.paymentcoreapi.entity.OutboxStatus
 import com.sugowslt.paymentcoreapi.entity.PaymentStatus
+import com.sugowslt.paymentcoreapi.settlement.CancellationSettlementRepository
 import org.hamcrest.Matchers
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -38,6 +39,7 @@ class PaymentControllerIntegrationTest(
     @Autowired private val mockMvc: MockMvc,
     @Autowired private val paymentRepository: PaymentRepository,
     @Autowired private val paymentCancellationRepository: PaymentCancellationRepository,
+    @Autowired private val cancellationSettlementRepository: CancellationSettlementRepository,
     @Autowired private val internalOperationAuditEventRepository: InternalOperationAuditEventRepository,
     @Autowired private val paymentOutboxEventRepository: PaymentOutboxEventRepository,
     @Autowired private val paymentSettlementRepository: PaymentSettlementRepository,
@@ -50,6 +52,7 @@ class PaymentControllerIntegrationTest(
 
     @BeforeEach
     fun clearPayments() {
+        cancellationSettlementRepository.deleteAll()
         paymentRepository.deleteAll()
         paymentCancellationRepository.deleteAll()
         internalOperationAuditEventRepository.deleteAll()

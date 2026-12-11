@@ -5,16 +5,19 @@ import com.sugowslt.paymentcoreapi.controller.dto.PaymentOutboxMetricsResponse
 import com.sugowslt.paymentcoreapi.controller.dto.PaymentOutboxRetryResponse
 import com.sugowslt.paymentcoreapi.entity.OutboxStatus
 import com.sugowslt.paymentcoreapi.entity.Payment
+import com.sugowslt.paymentcoreapi.entity.PaymentCancellation
 import com.sugowslt.paymentcoreapi.entity.PaymentOutboxEvent
 import com.sugowslt.paymentcoreapi.entity.PaymentSettlement
 import com.sugowslt.paymentcoreapi.exception.InvalidOutboxStatusException
 import com.sugowslt.paymentcoreapi.exception.OutboxEventNotFoundException
 import com.sugowslt.paymentcoreapi.repository.PaymentOutboxEventRepository
 import com.sugowslt.paymentcoreapi.settlement.SettlementLedger
+import com.sugowslt.paymentcoreapi.settlement.CANCELLATION_SETTLEMENT_REQUESTED
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDateTime
+import java.time.Instant
 
 @Service
 class PaymentOutboxService @Autowired constructor(
@@ -55,6 +58,21 @@ class PaymentOutboxService @Autowired constructor(
         }
     }
 
+    @Transactional
+    fun enqueueCancellation(payment: Payment, cancellation: PaymentCancellation, canceledAt: Instant) {
+        paymentOutboxEventRepository.save(createEvent(payment, "PAYMENT_CANCELED"))
+        val adjustment = settlementLedgerService.createCancellationAdjustment(payment, cancellation, canceledAt)
+            ?: return
+        paymentOutboxEventRepository.save(
+            PaymentOutboxEvent(
+                aggregateType = "PAYMENT_CANCELLATION",
+                aggregateId = adjustment.cancellationId,
+                eventType = CANCELLATION_SETTLEMENT_REQUESTED,
+                payload = objectMapper.writeValueAsString(adjustment.entry()),
+            ),
+        )
+    }
+
     @Transactional(readOnly = true)
     fun metrics(): PaymentOutboxMetricsResponse {
         return PaymentOutboxMetricsResponse(
@@ -77,9 +95,15 @@ class PaymentOutboxService @Autowired constructor(
     }
 
     @Transactional
-    fun replaySettlement(paymentId: Long): PaymentOutboxRetryResponse? {
+    fun replaySettlement(paymentId: Long): PaymentOutboxRetryResponse? = replay(paymentId, SETTLEMENT_REQUESTED)
+
+    @Transactional
+    fun replayCancellationSettlement(cancellationId: Long): PaymentOutboxRetryResponse? =
+        replay(cancellationId, CANCELLATION_SETTLEMENT_REQUESTED)
+
+    private fun replay(aggregateId: Long, eventType: String): PaymentOutboxRetryResponse? {
         val event = paymentOutboxEventRepository
-            .findFirstByAggregateIdAndEventTypeOrderByIdAsc(paymentId, SETTLEMENT_REQUESTED)
+            .findFirstByAggregateIdAndEventTypeOrderByIdAsc(aggregateId, eventType)
             ?: return null
 
         event.status = OutboxStatus.PENDING
@@ -172,4 +196,6 @@ class PaymentOutboxService @Autowired constructor(
 
 private class NoopSettlementLedgerService : SettlementLedger {
     override fun createRequestedSnapshot(payment: Payment): PaymentSettlement? = null
+
+    override fun createCancellationAdjustment(payment: Payment, cancellation: PaymentCancellation, canceledAt: Instant) = null
 }

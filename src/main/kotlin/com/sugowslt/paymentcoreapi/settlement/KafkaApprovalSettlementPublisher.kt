@@ -18,6 +18,11 @@ class KafkaApprovalSettlementPublisher(
     private val mapper: ObjectMapper,
 ) : PaymentOutboxPublisher {
     override fun publish(event: PaymentOutboxEvent) {
+        if (event.eventType == CANCELLATION_SETTLEMENT_REQUESTED) {
+            val paymentId = mapper.readTree(event.payload).path("paymentId").textValue()
+            send(CANCELLATION_SETTLEMENT_TOPIC, checkNotNull(paymentId), event.payload)
+            return
+        }
         if (event.eventType != PaymentOutboxService.SETTLEMENT_REQUESTED) return
 
         val snapshot = checkNotNull(settlements.findByPaymentId(event.aggregateId)) {
@@ -34,7 +39,10 @@ class KafkaApprovalSettlementPublisher(
             "grossAmount" to entry.grossAmount,
             "settlementAmount" to entry.settlementAmount,
         )
-        kafka.send(APPROVAL_SETTLEMENT_TOPIC, entry.paymentId, mapper.writeValueAsString(payload))
-            .get(6, TimeUnit.SECONDS)
+        send(APPROVAL_SETTLEMENT_TOPIC, entry.paymentId, mapper.writeValueAsString(payload))
+    }
+
+    private fun send(topic: String, paymentId: String, payload: String) {
+        kafka.send(topic, paymentId, payload).get(6, TimeUnit.SECONDS)
     }
 }
