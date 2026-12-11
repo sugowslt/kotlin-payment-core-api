@@ -1,10 +1,20 @@
-# kotlin-payment-core-api
+# Payment Core API
 
-결제 상태 전이가 엉켜서 approve/cancel이 자꾸 깨지는 문제가 있었어요. 그래서 상태 규칙을 명확히 제한하는 API를 직접 만들어봤습니다.
+결제 승인·취소 요청의 중복과 동시 처리 충돌을 막고, 정산에 필요한 금액을 이벤트로 전달하는 Kotlin·Spring Boot API입니다.
+
+[실행 방법](#실행-방법) · [상태 전이](#상태-전이-규칙) · [부분 취소 설계](docs/adr/2026-07-24-partial-cancellation-history.md)
+
+| 상황 | 처리 |
+| --- | --- |
+| 동일 요청 재시도 | `Idempotency-Key`로 이전 결과를 반환하고 중복 반영을 막습니다. |
+| 서로 다른 승인·취소가 동시에 도착 | 결제 행을 잠그고 상태 확인과 변경을 한 트랜잭션 안에서 처리합니다. |
+| 승인 다음 날 부분 취소 | 승인 원장은 그대로 두고, 취소 ID별 조정과 발행할 이벤트를 함께 기록합니다. |
+
+> 로컬 예시: 10,000원 승인 후 다음 날 3,000원을 부분 취소하면, 기존 승인은 유지되고 다음 날 순정산액에 −2,910원이 반영됩니다. [정산 Consumer 저장소](https://github.com/sugowslt/kotlin-order-settlement-async)
 
 ## 무엇을 해결했나
 
-- 상태 머신: PENDING → APPROVED → CANCELED. 다른 이동은 409로 막음
+- 상태 머신: 승인 후 부분 취소 중에는 `APPROVED`를 유지하고, 전액 취소가 끝나면 `CANCELED`로 전환
 - 조회 성능: 기존 offset 페이징을 유지하면서 cursor(keyset) 페이징을 추가해 비교 가능하게 구성
 - 추적: 에러 응답에 traceId를 넣어서 로그에서 요청 경로를 따라갈 수 있게 함
 - 테스트: Vue로 간단한 대시보드를 붙여서 API 동작을 직접 확인할 수 있게 함
@@ -15,7 +25,8 @@
 ## 상태 전이 규칙
 
 - PENDING → approve → APPROVED
-- APPROVED → cancel → CANCELED
+- APPROVED → 부분 취소 → APPROVED
+- APPROVED → 전액 취소 완료 → CANCELED
 - 나머지 전이 → 409 INVALID_PAYMENT_STATUS_TRANSITION
 - APPROVED 상태에서 같은 `Idempotency-Key`로 approve 재요청 → 기존 승인 응답 반환
 - APPROVED 상태에서 다른 `Idempotency-Key`로 approve 재요청 → 409 반환
